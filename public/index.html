@@ -4,7 +4,6 @@
   <!-- Performance Resource Hints for Sub-2s Mobile Loading -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="dns-prefetch" href="https://pagead2.googlesyndication.com">
   <link rel="dns-prefetch" href="https://www.googletagmanager.com">
 
   <!-- Google tag (gtag.js) - Google Analytics 4 -->
@@ -28,10 +27,6 @@
   
   <!-- FontAwesome -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-  
-  <!-- Google AdSense Verification Meta Tag & Script -->
-  <meta name="google-adsense-account" content="ca-pub-3806896432302528">
-  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-3806896432302528" crossorigin="anonymous"></script>
   
   <link rel="stylesheet" href="/css/style.css?v=3.4.0">
   <!-- Google Search Console Verification -->
@@ -102,7 +97,7 @@
       <div class="nav-search-container">
         <div class="search-bar-inner">
           <i class="fa-solid fa-magnifying-glass search-bar-icon"></i>
-          <input type="text" id="siteSearchInput" placeholder="Search 102+ stories, plots, betrayals..." oninput="handleSiteSearch(this.value)" autocomplete="off">
+          <input type="text" id="siteSearchInput" placeholder="Search stories, plots, betrayals..." oninput="handleSiteSearch(this.value)" autocomplete="off">
           <button id="clearSearchBtn" onclick="clearSiteSearch()" class="btn-clear-search" style="display:none;" aria-label="Clear search">✕</button>
         </div>
         <!-- Live Instant Search Dropdown -->
@@ -127,22 +122,6 @@
       <a href="/category/revenge" class="mobile-item" onclick="handleNavClick(event, '/category/revenge')"><i class="fa-solid fa-bolt"></i> Revenge</a>
     </div>
   </header>
-
-  <!-- ================= TOP HEADER CLEAN ADSENSE BANNER ================= -->
-  <div class="adsense-clean-container">
-    <div class="adsense-clean-label">ADVERTISEMENT</div>
-    <div class="adsense-clean-slot leaderboard">
-      <ins class="adsbygoogle"
-           style="display:block"
-           data-ad-client="ca-pub-3806896432302528"
-           data-ad-slot="auto"
-           data-ad-format="horizontal"
-           data-full-width-responsive="true"></ins>
-      <script>
-           (adsbygoogle = window.adsbygoogle || []).push({});
-      </script>
-    </div>
-  </div>
 
   <!-- ================= MAIN CONTENT CONTAINER ================= -->
   <main class="main-pub-content">
@@ -322,22 +301,6 @@
             <img src="/images/story1_cover.svg" id="readerCoverImg" alt="Story Cover" class="story-cover-img">
           </div>
 
-          <!-- In-Article Top Clean Ad Slot -->
-          <div class="adsense-clean-container">
-            <div class="adsense-clean-label">ADVERTISEMENT</div>
-            <div class="adsense-clean-slot in-article">
-              <ins class="adsbygoogle"
-                   style="display:block; text-align:center;"
-                   data-ad-layout="in-article"
-                   data-ad-format="fluid"
-                   data-ad-client="ca-pub-3806896432302528"
-                   data-ad-slot="auto"></ins>
-              <script>
-                   (adsbygoogle = window.adsbygoogle || []).push({});
-              </script>
-            </div>
-          </div>
-
           <!-- Narrative Paragraphs & Story Prose -->
           <div class="story-content-body font-large" id="readerBody">
             <!-- Paragraphs injected cleanly by JS -->
@@ -345,22 +308,6 @@
 
           <!-- Adsterra Native Banner (Story Pages Only) -->
           <!-- ADSTERRA_NATIVE_BANNER_SLOT -->
-
-          <!-- Mid-Story Clean AdSense Unit -->
-          <div class="adsense-clean-container">
-            <div class="adsense-clean-label">ADVERTISEMENT</div>
-            <div class="adsense-clean-slot in-article">
-              <ins class="adsbygoogle"
-                   style="display:block"
-                   data-ad-client="ca-pub-3806896432302528"
-                   data-ad-slot="auto"
-                   data-ad-format="auto"
-                   data-full-width-responsive="true"></ins>
-              <script>
-                   (adsbygoogle = window.adsbygoogle || []).push({});
-              </script>
-            </div>
-          </div>
 
           <!-- PUSH NOTIFICATION VISIBLE TRIGGER CARD -->
           <div class="push-subscribe-card" id="pushSubscribeCard">
@@ -551,7 +498,7 @@
     <div class="footer-bottom-bar">
       <div class="container footer-bottom-inner">
         <span>© 2026 Taleonix Media Network. All rights reserved. Registered Digital Fiction Publisher.</span>
-        <span>Dedicated to high-retention US storytelling. Google AdSense Verified.</span>
+        <span>Dedicated to high-retention US storytelling.</span>
       </div>
     </div>
   </footer>

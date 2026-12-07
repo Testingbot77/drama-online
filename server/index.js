@@ -105,29 +105,55 @@ app.get(['/sw.js', '/sw.js/'], (req, res) => {
   res.sendFile(path.join(__dirname, '..', 'public', 'sw.js'));
 });
 
+// Helper: Filter published stories (respects drip scheduling & excludes drafts)
+function getPublishedStories(stories) {
+  const now = new Date();
+  return (stories || []).filter(s => {
+    if (s.status === 'scheduled') {
+      const pubDate = new Date(s.publishAt || s.publicationDate);
+      return pubDate <= now;
+    }
+    return s.status !== 'draft';
+  });
+}
+
+// Helper: Format YYYY-MM-DD safely
+function toIsoDate(val, fallback = new Date()) {
+  const d = val ? new Date(val) : fallback;
+  return isNaN(d.getTime()) ? fallback.toISOString().split('T')[0] : d.toISOString().split('T')[0];
+}
+
 // Dynamic sitemap.xml
 app.get('/sitemap.xml', (req, res) => {
   const settings = db.getSettings();
   const domain = settings.domainUrl || `http://${req.headers.host}`;
   const stories = db.getStories();
+  const publishedStories = getPublishedStories(stories);
+
+  // Latest story publish date for homepage/category/static pages
+  let latestPubMs = 0;
+  publishedStories.forEach(s => {
+    const ms = new Date(s.publishAt || s.publicationDate || 0).getTime();
+    if (!isNaN(ms) && ms > latestPubMs) latestPubMs = ms;
+  });
+  const latestLastmod = latestPubMs > 0 ? new Date(latestPubMs).toISOString().split('T')[0] : toIsoDate(null);
 
   let xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n`;
-  xml += `  <url><loc>${domain}/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>\n`;
-  xml += `  <url><loc>${domain}/trending</loc><changefreq>hourly</changefreq><priority>0.9</priority></url>\n`;
-  xml += `  <url><loc>${domain}/category/family</loc><changefreq>daily</changefreq><priority>0.8</priority></url>\n`;
-  xml += `  <url><loc>${domain}/category/billionaire</loc><changefreq>daily</changefreq><priority>0.8</priority></url>\n`;
-  xml += `  <url><loc>${domain}/category/inheritance</loc><changefreq>daily</changefreq><priority>0.8</priority></url>\n`;
-  xml += `  <url><loc>${domain}/category/revenge</loc><changefreq>daily</changefreq><priority>0.8</priority></url>\n`;
-  xml += `  <url><loc>${domain}/about</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>\n`;
-  xml += `  <url><loc>${domain}/contact</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>\n`;
-  xml += `  <url><loc>${domain}/privacy</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>\n`;
-  xml += `  <url><loc>${domain}/terms</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>\n`;
-  xml += `  <url><loc>${domain}/disclaimer</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>\n`;
+  xml += `  <url><loc>${domain}/</loc><lastmod>${latestLastmod}</lastmod><changefreq>daily</changefreq><priority>1.0</priority></url>\n`;
+  xml += `  <url><loc>${domain}/trending</loc><lastmod>${latestLastmod}</lastmod><changefreq>hourly</changefreq><priority>0.9</priority></url>\n`;
+  xml += `  <url><loc>${domain}/category/family</loc><lastmod>${latestLastmod}</lastmod><changefreq>daily</changefreq><priority>0.8</priority></url>\n`;
+  xml += `  <url><loc>${domain}/category/billionaire</loc><lastmod>${latestLastmod}</lastmod><changefreq>daily</changefreq><priority>0.8</priority></url>\n`;
+  xml += `  <url><loc>${domain}/category/inheritance</loc><lastmod>${latestLastmod}</lastmod><changefreq>daily</changefreq><priority>0.8</priority></url>\n`;
+  xml += `  <url><loc>${domain}/category/revenge</loc><lastmod>${latestLastmod}</lastmod><changefreq>daily</changefreq><priority>0.8</priority></url>\n`;
+  xml += `  <url><loc>${domain}/about</loc><lastmod>${latestLastmod}</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>\n`;
+  xml += `  <url><loc>${domain}/contact</loc><lastmod>${latestLastmod}</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>\n`;
+  xml += `  <url><loc>${domain}/privacy</loc><lastmod>${latestLastmod}</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>\n`;
+  xml += `  <url><loc>${domain}/terms</loc><lastmod>${latestLastmod}</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>\n`;
+  xml += `  <url><loc>${domain}/disclaimer</loc><lastmod>${latestLastmod}</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>\n`;
 
   // Standard Story Canonicals
-  stories.forEach(s => {
-    if (s.status === 'scheduled' && new Date(s.publishAt || s.publicationDate) > new Date()) return;
-    xml += `  <url>\n    <loc>${domain}/story/${s.slug}</loc>\n    <lastmod>${new Date(s.publicationDate || Date.now()).toISOString().split('T')[0]}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.85</priority>\n  </url>\n`;
+  publishedStories.forEach(s => {
+    xml += `  <url>\n    <loc>${domain}/story/${s.slug}</loc>\n    <lastmod>${toIsoDate(s.publicationDate || s.publishAt)}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.85</priority>\n  </url>\n`;
   });
 
   // Google Web Stories (AMP) Discover Canonicals
@@ -412,15 +438,9 @@ app.get('/api/stories/:slug', (req, res) => {
     });
   }
 
-  // Related Stories Algorithm
-  const related = stories
-    .filter(s => s.id !== story.id && (s.status !== 'scheduled' || new Date(s.publishAt || s.publicationDate) <= new Date()))
-    .sort((a, b) => {
-      const matchA = (a.category === story.category ? 2 : 0) + (a.tags?.some(t => story.tags?.includes(t)) ? 1 : 0);
-      const matchB = (b.category === story.category ? 2 : 0) + (b.tags?.some(t => story.tags?.includes(t)) ? 1 : 0);
-      return matchB - matchA;
-    })
-    .slice(0, 6);
+  // Related Stories Algorithm (Theme cluster first, then most-viewed)
+  const publishedStories = getPublishedStories(stories);
+  const related = getRelatedStoriesForSeo(story, publishedStories, 6);
 
   res.json({ success: true, story, relatedStories: related });
 });
@@ -1547,6 +1567,170 @@ app.get('/web-stories/:slug', (req, res) => {
   return res.sendFile(matchedPath);
 });
 
+// Helper: Escape HTML special characters safely
+function escapeHtml(str) {
+  return String(str || '').replace(/[&<>"']/g, m => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#039;'
+  })[m]);
+}
+
+// Helper: Match story against keyword (mirrors public/js/app.js matchCat)
+function matchStoryKeyword(story, keyword) {
+  const str = `${story.category || ''} ${story.subcategory || ''} ${story.title || ''} ${(story.tags || []).join(' ')}`.toLowerCase();
+  return str.includes(keyword.toLowerCase());
+}
+
+// Helper: Select 3-5 related stories (same theme cluster first, then most-viewed; never self or unpublished)
+function getRelatedStoriesForSeo(story, publishedStories, limit = 4) {
+  const clusters = ['stepdad', 'family-feud', 'family', 'inheritance', 'betrayal', 'custody', 'billionaire', 'revenge', 'graduation', 'wedding'];
+  const storyText = `${story.category || ''} ${story.subcategory || ''} ${story.title || ''} ${story.slug || ''} ${(story.tags || []).join(' ')}`.toLowerCase();
+  const activeClusters = clusters.filter(c => storyText.includes(c));
+
+  return (publishedStories || [])
+    .filter(s => s.id !== story.id && s.slug !== story.slug)
+    .map(s => {
+      const candText = `${s.category || ''} ${s.subcategory || ''} ${s.title || ''} ${s.slug || ''} ${(s.tags || []).join(' ')}`.toLowerCase();
+      let score = 0;
+      activeClusters.forEach(c => { if (candText.includes(c)) score += 3; });
+      if (s.category && story.category && s.category === story.category) score += 2;
+      if (Array.isArray(s.tags) && Array.isArray(story.tags) && s.tags.some(t => story.tags.includes(t))) score += 1;
+      const views = Number(s.views || 0);
+      return { story: s, score, views };
+    })
+    .sort((a, b) => (b.score - a.score) || (b.views - a.views))
+    .slice(0, limit)
+    .map(x => x.story);
+}
+
+// Helper: Render Netflix-style card HTML for homepage SSR
+function renderSsrNetflixCards(sagasList) {
+  return sagasList.slice(0, 20).map(s => {
+    const coverSrc = s.coverImage || '/images/grad_frame_01.jpg';
+    const chapterBadge = s.totalChapters ? `${s.totalChapters} CHAPTERS` : (s.partNumber ? `CHAPTER ${s.partNumber}` : 'FULL STORY');
+    const safeTitle = escapeHtml(s.title);
+    const safeHook = escapeHtml(s.hookSummary || '');
+    const safeCat = escapeHtml(s.category || 'Family Drama');
+    const safeReadTime = escapeHtml(s.readTime || '8 min read');
+    return `
+      <a class="netflix-card" href="/story/${s.slug}" onclick="handleNavClick(event, '/story/${s.slug}')">
+        <div class="card-poster-frame">
+          <img src="${coverSrc}" alt="${safeTitle}" loading="lazy">
+          <span class="card-badge-top"><i class="fa-solid fa-crown text-gold"></i> ${chapterBadge}</span>
+        </div>
+        <div class="card-content">
+          <span class="card-saga-category">${safeCat}</span>
+          <h3 class="card-title">${safeTitle}</h3>
+          <p class="card-hook">${safeHook}</p>
+          <div class="card-footer-meta">
+            <span><i class="fa-regular fa-clock"></i> ${safeReadTime}</span>
+            <span class="card-cta-btn">Read Free →</span>
+          </div>
+        </div>
+      </a>`;
+  }).join('\n');
+}
+
+// Server-rendered Homepage & Trending HTML (Ensures Googlebot sees story links & titles)
+function renderHomeSsrHtml(req, routePath = '/') {
+  const indexPath = path.join(__dirname, '..', 'public', 'index.html');
+  let html = fs.readFileSync(indexPath, 'utf8');
+  const settings = db.getSettings();
+  const domain = settings.domainUrl || `http://${req.headers.host}`;
+  const publishedStories = getPublishedStories(db.getStories());
+
+  // Dynamic search placeholder count
+  html = html.replace(
+    'placeholder="Search stories, plots, betrayals..."',
+    `placeholder="Search ${publishedStories.length}+ stories, plots, betrayals..."`
+  );
+
+  // Canonical & Robots meta
+  html = html.replace(
+    '<!-- DYNAMIC_META_TAGS -->',
+    `<link rel="canonical" href="${domain}${routePath}">\n  <meta name="robots" content="index, follow, max-image-preview:large">`
+  );
+
+  if (publishedStories.length > 0) {
+    const seenSeries = new Set();
+    const seriesStarters = [];
+    publishedStories.forEach(s => {
+      const sid = s.seriesId || s.slug.replace(/-chapter-\d+|-part-\d+/g, '');
+      if (!seenSeries.has(sid)) {
+        seenSeries.add(sid);
+        const chCount = publishedStories.filter(st => (st.seriesId || st.slug.replace(/-chapter-\d+|-part-\d+/g, '')) === sid).length;
+        seriesStarters.push({ ...s, totalChapters: Math.max(chCount, s.totalChapters || 6) });
+      }
+    });
+
+    const heroStory = seriesStarters[0] || publishedStories[0];
+    const heroImg = heroStory.coverImage || '/images/grad_envelope_confrontation_1788366860533.jpg';
+    const heroHtml = `
+      <img src="${heroImg}" alt="${escapeHtml(heroStory.title)}" class="hero-backdrop">
+      <div class="hero-inner">
+        <div class="hero-text-content">
+          <div class="hero-pill-row">
+            <span class="badge-gold"><i class="fa-solid fa-crown"></i> ${heroStory.totalChapters || 10}-PART MEGA SAGA</span>
+            <span class="badge-cat">${escapeHtml(heroStory.category || 'Family Secrets')}</span>
+            <span class="badge-cat" style="color:#4ade80;"><i class="fa-solid fa-circle" style="font-size:0.5rem;"></i> 100% Free Complete</span>
+          </div>
+          <h1 class="hero-title">${escapeHtml(heroStory.title)}</h1>
+          <p class="hero-synopsis">${escapeHtml(heroStory.hookSummary || '')}</p>
+          <div class="hero-meta-row">
+            <span><i class="fa-regular fa-clock"></i> ${escapeHtml(heroStory.readTime || '9 min read')}</span>
+            <span><i class="fa-solid fa-book-open"></i> Full ${heroStory.totalChapters || 10} Chapters</span>
+            <span><i class="fa-solid fa-fire text-gold"></i> #1 Top Trending in US</span>
+          </div>
+          <div class="hero-actions-row">
+            <a href="/story/${heroStory.slug}" class="btn-hero-primary" onclick="handleNavClick(event, '/story/${heroStory.slug}')">
+              <i class="fa-solid fa-play"></i> START CHAPTER 1 FREE
+            </a>
+            <button class="btn-hero-share" onclick="copyStoryShareLinkCustom('${heroStory.slug}')">
+              <i class="fa-solid fa-share-nodes"></i> Share
+            </button>
+          </div>
+        </div>
+        <div class="hero-poster-wrap">
+          <img src="${heroImg}" alt="${escapeHtml(heroStory.title)}" loading="lazy">
+        </div>
+      </div>`;
+
+    const familySagas = seriesStarters.filter(s => matchStoryKeyword(s, 'family') || matchStoryKeyword(s, 'secrets') || matchStoryKeyword(s, 'mother') || matchStoryKeyword(s, 'sister') || matchStoryKeyword(s, 'graduation'));
+    const billionaireSagas = seriesStarters.filter(s => matchStoryKeyword(s, 'billionaire') || matchStoryKeyword(s, 'revenge') || matchStoryKeyword(s, 'prodigal') || matchStoryKeyword(s, 'eviction'));
+    const inheritanceSagas = seriesStarters.filter(s => matchStoryKeyword(s, 'inheritance') || matchStoryKeyword(s, 'ledger') || matchStoryKeyword(s, 'deed') || matchStoryKeyword(s, 'kitchen') || matchStoryKeyword(s, 'trash'));
+
+    html = html.replace(
+      /(<section class="hero-spotlight" id="heroSpotlight">)[\s\S]*?(<\/section>)/,
+      `$1\n${heroHtml}\n        $2`
+    );
+    html = html.replace(
+      /(<div class="netflix-track" id="rowTrending">)[\s\S]*?(<\/div>\s*<\/section>)/,
+      `$1\n${renderSsrNetflixCards(seriesStarters)}\n          $2`
+    );
+    html = html.replace(
+      /(<div class="netflix-track" id="rowFamily">)[\s\S]*?(<\/div>\s*<\/section>)/,
+      `$1\n${renderSsrNetflixCards(familySagas.length ? familySagas : seriesStarters)}\n          $2`
+    );
+    html = html.replace(
+      /(<div class="netflix-track" id="rowBillionaire">)[\s\S]*?(<\/div>\s*<\/section>)/,
+      `$1\n${renderSsrNetflixCards(billionaireSagas.length ? billionaireSagas : seriesStarters.slice().reverse())}\n          $2`
+    );
+    html = html.replace(
+      /(<div class="netflix-track" id="rowInheritance">)[\s\S]*?(<\/div>\s*<\/section>)/,
+      `$1\n${renderSsrNetflixCards(inheritanceSagas.length ? inheritanceSagas : seriesStarters)}\n          $2`
+    );
+  }
+
+  return html;
+}
+
+app.get(['/', '/trending'], (req, res) => {
+  res.send(renderHomeSsrHtml(req, req.path));
+});
+
 // Server-rendered OpenGraph HTML for Facebook sharing on /story/:slug
 app.get('/story/:slug', (req, res) => {
   const stories = db.getStories();
@@ -1592,9 +1776,10 @@ app.get('/story/:slug', (req, res) => {
   const safeDesc = (story.hookSummary || story.seoDescription || '').replace(/"/g, '&quot;');
 
   const ogTags = `
-  <!-- Taleonix Dynamic OpenGraph Meta for Facebook & AdSense Bots -->
+  <!-- Taleonix Dynamic OpenGraph Meta & Discover Readiness -->
   <title>${safeTitle} | Taleonix</title>
   <meta name="description" content="${safeDesc}">
+  <meta name="robots" content="max-image-preview:large">
   <link rel="canonical" href="${fullUrl}">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="Taleonix">
@@ -1610,11 +1795,21 @@ app.get('/story/:slug', (req, res) => {
 
   html = html.replace('<!-- DYNAMIC_META_TAGS -->', ogTags);
 
-  // SSR body content injection for AdSense automated crawlers & Googlebot
+  const publishedStories = getPublishedStories(stories);
+  html = html.replace(
+    'placeholder="Search stories, plots, betrayals..."',
+    `placeholder="Search ${publishedStories.length}+ stories, plots, betrayals..."`
+  );
+
+  // SSR body content injection for Googlebot & Discover
   const isScheduledFuture = story.status === 'scheduled' && new Date(story.publishAt || story.publicationDate) > new Date();
   const pubDateStr = new Date(story.publishAt || story.publicationDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
-  const paragraphsHtml = isScheduledFuture
+  const editorsNoteHtml = (!isScheduledFuture && story.editorsNote && story.editorsNote.trim())
+    ? `\n<div class="editors-note-box">\n  <div class="editors-note-header">\n    <i class="fa-solid fa-feather-pointed"></i> Curatorial &amp; Editorial Note\n  </div>\n  <p>${escapeHtml(story.editorsNote.trim())}</p>\n</div>`
+    : '';
+
+  const paragraphsHtml = (isScheduledFuture
     ? `<div class="scheduled-premiere-notice" style="text-align:center; padding:50px 20px; background:rgba(245,158,11,0.06); border:1px solid rgba(245,158,11,0.3); border-radius:12px; margin:30px 0;">
         <div style="font-size:2.5rem; margin-bottom:12px;">⏳</div>
         <h2 style="font-size:1.6rem; color:#fff; margin-bottom:10px;">Episode Premiere Locked</h2>
@@ -1625,13 +1820,35 @@ app.get('/story/:slug', (req, res) => {
           return `<div class="story-location-tag"><i class="fa-solid fa-location-dot"></i> ${p.slice(1, -1)}</div>`;
         }
         return `<p>${p}</p>`;
-      }).join('\n');
+      }).join('\n')) + editorsNoteHtml;
 
   html = html.replace('<h1 class="story-main-title" id="readerTitle">Story Title Loading...</h1>', `<h1 class="story-main-title" id="readerTitle">${safeTitle}</h1>`);
   html = html.replace('<p class="story-lead-synopsis" id="readerSynopsis">Story synopsis loading...</p>', `<p class="story-lead-synopsis" id="readerSynopsis">${safeDesc}</p>`);
   html = html.replace('<span class="badge-cat" id="readerCategory">Billionaire Drama</span>', `<span class="badge-cat" id="readerCategory">${story.category || 'Family Drama'}</span>`);
   html = html.replace('<span class="byline-author" id="readerAuthor">Elena Vance</span>', `<span class="byline-author" id="readerAuthor">${story.author || 'Elena Vance & Taleonix Editorial'}</span>`);
   html = html.replace('<!-- Paragraphs injected cleanly by JS -->', paragraphsHtml);
+
+  // SSR Related Stories (3-5 internal links in raw HTML for SEO)
+  const relatedStories = getRelatedStoriesForSeo(story, publishedStories, 4);
+  const relatedStoriesHtml = relatedStories.map(r => {
+    const rTitle = escapeHtml(r.title);
+    const rCat = escapeHtml(r.category || 'Drama');
+    const rImg = r.coverImage || '/images/the-graduation-envelope-mother-in-green-cover.jpg';
+    return `
+      <a class="netflix-card" href="/story/${r.slug}" onclick="handleNavClick(event, '/story/${r.slug}')">
+        <div class="card-poster-frame">
+          <img src="${rImg}" alt="${rTitle}" loading="lazy">
+        </div>
+        <div class="card-content">
+          <span class="card-saga-category">${rCat}</span>
+          <h4 class="card-title">${rTitle}</h4>
+          <div class="card-footer-meta">
+            <span>Read Free →</span>
+          </div>
+        </div>
+      </a>`;
+  }).join('\n');
+  html = html.replace('<div class="related-stories-grid" id="relatedStoriesGrid"></div>', `<div class="related-stories-grid" id="relatedStoriesGrid">${relatedStoriesHtml}</div>`);
 
   // Adsterra Native Banner (Story Pages Only - immediately after story content)
   const adsterraNativeBannerHtml = `
@@ -1651,7 +1868,7 @@ const PRIVACY_POLICY_HTML = (domain) => `
     <span class="legal-badge"><i class="fa-solid fa-file-lines"></i> Data Protection & Legal Policy</span>
     <h1 style="margin-top: 14px;">Privacy Policy — Taleonix</h1>
     <div class="legal-meta-row">
-      <span><i class="fa-regular fa-clock"></i> Effective Date: October 8, 2026 • Google AdSense Verified & Compliant</span>
+      <span><i class="fa-regular fa-clock"></i> Effective Date: October 8, 2026 • Reader Privacy &amp; Advertising Disclosures</span>
     </div>
   </header>
   <div class="legal-body-content">

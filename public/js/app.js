@@ -96,6 +96,10 @@ async function loadPublicStories() {
     const data = await res.json();
     if (data.success && data.stories) {
       allPubStories = data.stories;
+      const searchInput = document.getElementById('siteSearchInput');
+      if (searchInput && allPubStories.length > 0) {
+        searchInput.placeholder = `Search ${allPubStories.length}+ stories, plots, betrayals...`;
+      }
       handleClientRouting();
     }
   } catch (err) {
@@ -979,7 +983,7 @@ function showLegalPage(pageKey) {
     'privacy': {
       title: 'Privacy Policy — Taleonix',
       badge: 'Data Protection & Legal Policy',
-      meta: 'Effective Date: October 8, 2026 • Google AdSense Verified & Compliant',
+      meta: 'Effective Date: October 8, 2026 • Reader Privacy & Advertising Disclosures',
       content: `
         <div class="legal-body-content">
           <p><strong>Taleonix</strong> ("we", "our") operates <a href="https://drama-online.onrender.com">https://drama-online.onrender.com</a>. This policy explains what data we collect and how we use it.</p>
@@ -1307,7 +1311,7 @@ function checkAdblock() {
     testAd.style.left = '-9999px';
     document.body.appendChild(testAd);
     setTimeout(() => {
-      const isBlocked = testAd.offsetHeight === 0 || !window.adsbygoogle;
+      const isBlocked = testAd.offsetHeight === 0;
       testAd.remove();
       if (isBlocked) {
         const banner = document.getElementById('gentleAdblockNotice');
@@ -1323,7 +1327,7 @@ function dismissAdblockNotice() {
   localStorage.setItem('taleonix_adblock_dismissed', 'true');
 }
 
-// ================= LIVE SITE SEARCH ENGINE (102+ STORIES) =================
+// ================= LIVE SITE SEARCH ENGINE =================
 let searchDebounceTimer = null;
 
 function handleSiteSearch(rawQuery) {
