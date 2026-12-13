@@ -30,7 +30,7 @@ setTimeout(async () => {
     assert(home.status === 200, 'GET / returns 200');
     const homeStoryLinks = [...new Set((home.data.match(/href="\/story\/[^"]+"/g) || []))];
     assert(homeStoryLinks.length >= 10, `GET / has >= 10 unique /story/ links (found ${homeStoryLinks.length})`);
-    assert(home.data.includes(`Search ${publishedLocal.length}+ stories, plots, betrayals...`), `GET / has dynamic search placeholder (${publishedLocal.length}+)`);
+    assert(home.data.includes(`Search ${publishedLocal.length}+ drama stories...`), `GET / has dynamic search placeholder (${publishedLocal.length}+)`);
     assert(!home.data.includes('AdSense Verified'), 'GET / does not contain "AdSense Verified"');
     assert(!home.data.includes('ca-pub-3806896432302528'), 'GET / does not contain ca-pub-3806896432302528');
     assert(!home.data.includes('adsbygoogle'), 'GET / does not contain adsbygoogle');

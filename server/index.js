@@ -537,8 +537,6 @@ function recordStoryView(story, utmSource, utmCampaign, utmMedium, rawReferrer, 
     analytics.recentVisitors.pop();
   }
 
-  const incRev = 0.0285;
-  analytics.overview.estimatedAdSenseRevenueUsd = Number(((analytics.overview.estimatedAdSenseRevenueUsd || 0) + incRev).toFixed(4));
   db.saveAnalytics(analytics);
 
   // Update dedicated Link Tracker entries
@@ -549,7 +547,6 @@ function recordStoryView(story, utmSource, utmCampaign, utmMedium, rawReferrer, 
       if (matchedTrack) {
         matchedTrack.clicks = (matchedTrack.clicks || 0) + 1;
         matchedTrack.uniqueReaders = (matchedTrack.uniqueReaders || 0) + 1;
-        matchedTrack.estimatedRevenueUsd = Number(((matchedTrack.estimatedRevenueUsd || 0) + incRev).toFixed(2));
         db.saveTrackingLinks(trackingLinks);
       }
     } catch(err) {
@@ -828,18 +825,32 @@ app.get('/api/admin/analytics/sources', requireAdminAuth, (req, res) => {
       publishAt: s.publishAt || null
     }));
 
+  const publishedList = getPublishedStories(stories);
+  const recentList = analytics.recentVisitors || [];
+  const usCount = recentList.filter(v => /US|United States/i.test(v.country || '')).length;
+  const computedUsPct = recentList.length > 0 ? Math.round((usCount / recentList.length) * 100) : null;
+
   res.json({
     success: true,
     timestamp: new Date().toISOString(),
     overview: {
-      ...analytics.overview,
+      totalVisits: analytics.overview?.totalVisits || 0,
+      uniqueVisitors: analytics.overview?.uniqueVisitors || 0,
+      totalPageviews: analytics.overview?.totalPageviews || 0,
+      adNetwork: 'Adsterra',
+      usTrafficPercentage: computedUsPct,
+      avgReadTimeSeconds: null,
+      adCtr: null,
+      estimatedAdSenseRevenueUsd: null,
+      analyticsNote: 'Adsterra impressions, CTR, and revenue are reported directly in the Adsterra dashboard.',
       totalStories: stories.length,
-      publishedStories: stories.filter(s => s.status !== 'scheduled' || new Date(s.publishAt || s.publicationDate) <= new Date()).length,
+      publishedStories: publishedList.length,
+      draftStories: stories.filter(s => s.status === 'draft').length,
       scheduledStories: stories.filter(s => s.status === 'scheduled' && new Date(s.publishAt || s.publicationDate) > new Date()).length
     },
     pageBreakdown: Object.values(pageStats),
     topStories,
-    recentTrafficLog: (analytics.recentVisitors || []).slice(0, 30)
+    recentTrafficLog: recentList.slice(0, 30)
   });
 });
 
@@ -1148,6 +1159,69 @@ app.post('/api/admin/drip-publish', requireAdminAuth, (req, res) => {
     db.saveStories(stories);
   }
   res.json({ success: true, publishedNow, totalStories: stories.length });
+});
+
+// Bulk Cover Assign Endpoint: POST /api/admin/stories/covers
+// Accepts [{ slug, imageUrl }] or { covers: [{ slug, imageUrl }] }
+app.post('/api/admin/stories/covers', requireAdminAuth, async (req, res) => {
+  const items = Array.isArray(req.body) ? req.body : (req.body && Array.isArray(req.body.covers) ? req.body.covers : null);
+  if (!items || items.length === 0) {
+    return res.status(400).json({ success: false, error: 'Body must be a non-empty array of { slug, imageUrl }.' });
+  }
+
+  const coversDir = path.join(__dirname, '..', 'public', 'images', 'covers');
+  if (!fs.existsSync(coversDir)) fs.mkdirSync(coversDir, { recursive: true });
+
+  const stories = db.getStories();
+  const updated = [];
+  const failed = [];
+
+  for (const item of items) {
+    const slug = (item && item.slug || '').trim();
+    const imageUrl = (item && item.imageUrl || '').trim();
+    if (!slug || !/^https?:\/\//i.test(imageUrl)) {
+      failed.push({ slug: slug || '(missing)', reason: 'Invalid slug or imageUrl' });
+      continue;
+    }
+
+    const story = stories.find(s => s.slug === slug);
+    if (!story) {
+      failed.push({ slug, reason: 'Story not found' });
+      continue;
+    }
+
+    try {
+      const resp = await fetch(imageUrl, { signal: AbortSignal.timeout(15000) });
+      if (!resp.ok) {
+        failed.push({ slug, reason: `HTTP ${resp.status}` });
+        continue;
+      }
+      const ctype = (resp.headers.get('content-type') || '').toLowerCase();
+      if (!ctype.startsWith('image/')) {
+        failed.push({ slug, reason: `Invalid content-type: ${ctype}` });
+        continue;
+      }
+      const ext = ctype.includes('png') ? 'png' : (ctype.includes('webp') ? 'webp' : 'jpg');
+      const buf = Buffer.from(await resp.arrayBuffer());
+      if (buf.length > 5 * 1024 * 1024) {
+        failed.push({ slug, reason: 'Image exceeds 5MB limit' });
+        continue;
+      }
+      const safeSlug = slug.replace(/[^a-z0-9-]/gi, '-');
+      const fileName = `${safeSlug}.${ext}`;
+      fs.writeFileSync(path.join(coversDir, fileName), buf);
+      story.coverImage = `/images/covers/${fileName}`;
+      updated.push({ slug, coverImage: story.coverImage, bytes: buf.length });
+    } catch (err) {
+      failed.push({ slug, reason: err.message });
+    }
+  }
+
+  if (updated.length > 0) {
+    db.saveStories(stories);
+  }
+
+  res.json({ success: true, updatedCount: updated.length, failedCount: failed.length, updated, failed });
 });
 
 // ======================== GOOGLE WEB STORIES SELF-SERVE ADMIN API ========================
@@ -1584,14 +1658,20 @@ function matchStoryKeyword(story, keyword) {
   return str.includes(keyword.toLowerCase());
 }
 
-// Helper: Select 3-5 related stories (same theme cluster first, then most-viewed; never self or unpublished)
+// Helper: Select 3-5 related stories (same theme cluster first, then most-viewed; never self, same saga, or unpublished)
 function getRelatedStoriesForSeo(story, publishedStories, limit = 4) {
   const clusters = ['stepdad', 'family-feud', 'family', 'inheritance', 'betrayal', 'custody', 'billionaire', 'revenge', 'graduation', 'wedding'];
   const storyText = `${story.category || ''} ${story.subcategory || ''} ${story.title || ''} ${story.slug || ''} ${(story.tags || []).join(' ')}`.toLowerCase();
   const activeClusters = clusters.filter(c => storyText.includes(c));
+  const currentSeriesKey = story.seriesId || (story.slug || '').replace(/-(?:chapter|part)-\d+.*$/, '');
 
   return (publishedStories || [])
-    .filter(s => s.id !== story.id && s.slug !== story.slug)
+    .filter(s => {
+      if (s.id === story.id || s.slug === story.slug) return false;
+      const candSeriesKey = s.seriesId || (s.slug || '').replace(/-(?:chapter|part)-\d+.*$/, '');
+      if (currentSeriesKey && candSeriesKey === currentSeriesKey) return false;
+      return true;
+    })
     .map(s => {
       const candText = `${s.category || ''} ${s.subcategory || ''} ${s.title || ''} ${s.slug || ''} ${(s.tags || []).join(' ')}`.toLowerCase();
       let score = 0;
@@ -1606,11 +1686,63 @@ function getRelatedStoriesForSeo(story, publishedStories, limit = 4) {
     .map(x => x.story);
 }
 
-// Helper: Render Netflix-style card HTML for homepage SSR
-function renderSsrNetflixCards(sagasList) {
+const SSR_TITLE_CARD_GRADIENTS = [
+  'linear-gradient(135deg, #1e1b4b 0%, #312e81 55%, #0f172a 100%)',
+  'linear-gradient(135deg, #4c0519 0%, #881337 55%, #111827 100%)',
+  'linear-gradient(135deg, #064e3b 0%, #065f46 55%, #0f172a 100%)',
+  'linear-gradient(135deg, #451a03 0%, #78350f 55%, #0f172a 100%)',
+  'linear-gradient(135deg, #3b0764 0%, #581c87 55%, #090d16 100%)',
+  'linear-gradient(135deg, #0c4a6e 0%, #075985 55%, #0f172a 100%)',
+  'linear-gradient(135deg, #3f1d38 0%, #6b21a8 55%, #111827 100%)',
+  'linear-gradient(135deg, #1f2937 0%, #374151 55%, #030712 100%)',
+  'linear-gradient(135deg, #7f1d1d 0%, #991b1b 55%, #0f172a 100%)',
+  'linear-gradient(135deg, #134e4a 0%, #115e59 55%, #0f172a 100%)'
+];
+
+function hashSlugForCard(slug) {
+  let h = 0;
+  const s = String(slug || '');
+  for (let i = 0; i < s.length; i++) {
+    h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h);
+}
+
+function getSharedCoverSet(stories) {
+  const counts = {};
+  (stories || []).forEach(s => {
+    if (s.coverImage) counts[s.coverImage] = (counts[s.coverImage] || 0) + 1;
+  });
+  const shared = new Set([
+    '/images/the-graduation-envelope-mother-in-green-cover.jpg',
+    '/images/story1_cover.svg',
+    '/images/grad_frame_01.jpg'
+  ]);
+  Object.entries(counts).forEach(([img, c]) => {
+    if (c >= 2) shared.add(img);
+  });
+  return shared;
+}
+
+function renderSsrPosterHtml(story, sharedCoverSet, usedCovers) {
+  const coverSrc = story.coverImage || '/images/grad_frame_01.jpg';
+  const useTitleCard = !story.coverImage || (sharedCoverSet.has(coverSrc) && usedCovers.has(coverSrc));
+  if (!useTitleCard) {
+    usedCovers.add(coverSrc);
+    return `<img src="${coverSrc}" alt="${escapeHtml(story.title)}" loading="lazy">`;
+  }
+  const grad = SSR_TITLE_CARD_GRADIENTS[hashSlugForCard(story.slug) % SSR_TITLE_CARD_GRADIENTS.length];
+  return `
+    <div class="title-card-poster" style="background:${grad};">
+      <span class="title-card-cat">${escapeHtml(story.category || 'US Drama')}</span>
+      <div class="title-card-headline">${escapeHtml(story.title)}</div>
+    </div>`;
+}
+
+// Helper: Render Netflix-style card HTML for homepage & category SSR
+function renderSsrNetflixCards(sagasList, sharedCoverSet = new Set(), usedCovers = new Set()) {
   return sagasList.slice(0, 20).map(s => {
-    const coverSrc = s.coverImage || '/images/grad_frame_01.jpg';
-    const chapterBadge = s.totalChapters ? `${s.totalChapters} CHAPTERS` : (s.partNumber ? `CHAPTER ${s.partNumber}` : 'FULL STORY');
+    const chapterBadge = (s.totalChapters && s.totalChapters > 1) ? `${s.totalChapters} CHAPTERS` : 'FULL STORY';
     const safeTitle = escapeHtml(s.title);
     const safeHook = escapeHtml(s.hookSummary || '');
     const safeCat = escapeHtml(s.category || 'Family Drama');
@@ -1618,7 +1750,7 @@ function renderSsrNetflixCards(sagasList) {
     return `
       <a class="netflix-card" href="/story/${s.slug}" onclick="handleNavClick(event, '/story/${s.slug}')">
         <div class="card-poster-frame">
-          <img src="${coverSrc}" alt="${safeTitle}" loading="lazy">
+          ${renderSsrPosterHtml(s, sharedCoverSet, usedCovers)}
           <span class="card-badge-top"><i class="fa-solid fa-crown text-gold"></i> ${chapterBadge}</span>
         </div>
         <div class="card-content">
@@ -1634,7 +1766,7 @@ function renderSsrNetflixCards(sagasList) {
   }).join('\n');
 }
 
-// Server-rendered Homepage & Trending HTML (Ensures Googlebot sees story links & titles)
+// Server-rendered Homepage & Trending HTML (Ensures Googlebot sees story links & titles + JSON-LD)
 function renderHomeSsrHtml(req, routePath = '/') {
   const indexPath = path.join(__dirname, '..', 'public', 'index.html');
   let html = fs.readFileSync(indexPath, 'utf8');
@@ -1645,13 +1777,42 @@ function renderHomeSsrHtml(req, routePath = '/') {
   // Dynamic search placeholder count
   html = html.replace(
     'placeholder="Search stories, plots, betrayals..."',
-    `placeholder="Search ${publishedStories.length}+ stories, plots, betrayals..."`
+    () => `placeholder="Search ${publishedStories.length}+ drama stories..."`
   );
 
-  // Canonical & Robots meta
+  // Build JSON-LD (WebSite + ItemList)
+  const itemListElements = publishedStories.slice(0, 15).map((s, idx) => ({
+    '@type': 'ListItem',
+    position: idx + 1,
+    url: `${domain}/story/${s.slug}`,
+    name: s.title
+  }));
+  const homeJsonLd = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'WebSite',
+        name: 'Taleonix',
+        url: domain,
+        potentialAction: {
+          '@type': 'SearchAction',
+          target: `${domain}/?q={search_term_string}`,
+          'query-input': 'required name=search_term_string'
+        }
+      },
+      {
+        '@type': 'ItemList',
+        name: 'Trending US Drama Stories on Taleonix',
+        itemListElement: itemListElements
+      }
+    ]
+  };
+  const jsonLdScript = `<script type="application/ld+json">${JSON.stringify(homeJsonLd).replace(/<\/script>/gi, '<\\/script>')}</script>`;
+
+  // Canonical, Robots & JSON-LD meta
   html = html.replace(
     '<!-- DYNAMIC_META_TAGS -->',
-    `<link rel="canonical" href="${domain}${routePath}">\n  <meta name="robots" content="index, follow, max-image-preview:large">`
+    () => `<link rel="canonical" href="${domain}${routePath}">\n  <meta name="robots" content="index, follow, max-image-preview:large">\n  ${jsonLdScript}`
   );
 
   if (publishedStories.length > 0) {
@@ -1662,18 +1823,22 @@ function renderHomeSsrHtml(req, routePath = '/') {
       if (!seenSeries.has(sid)) {
         seenSeries.add(sid);
         const chCount = publishedStories.filter(st => (st.seriesId || st.slug.replace(/-chapter-\d+|-part-\d+/g, '')) === sid).length;
-        seriesStarters.push({ ...s, totalChapters: Math.max(chCount, s.totalChapters || 6) });
+        const realTotal = chCount > 1 ? chCount : (s.nextPartSlug ? (s.totalChapters || 2) : 1);
+        seriesStarters.push({ ...s, totalChapters: realTotal });
       }
     });
 
     const heroStory = seriesStarters[0] || publishedStories[0];
     const heroImg = heroStory.coverImage || '/images/grad_envelope_confrontation_1788366860533.jpg';
+    const isMulti = (heroStory.totalChapters || 1) > 1;
+    const sagaPill = isMulti ? `${heroStory.totalChapters}-PART MEGA SAGA` : 'COMPLETE DRAMA EPISODE';
+    const chapMeta = isMulti ? `Full ${heroStory.totalChapters} Chapters` : 'Full Standalone Story';
     const heroHtml = `
       <img src="${heroImg}" alt="${escapeHtml(heroStory.title)}" class="hero-backdrop">
       <div class="hero-inner">
         <div class="hero-text-content">
           <div class="hero-pill-row">
-            <span class="badge-gold"><i class="fa-solid fa-crown"></i> ${heroStory.totalChapters || 10}-PART MEGA SAGA</span>
+            <span class="badge-gold"><i class="fa-solid fa-crown"></i> ${sagaPill}</span>
             <span class="badge-cat">${escapeHtml(heroStory.category || 'Family Secrets')}</span>
             <span class="badge-cat" style="color:#4ade80;"><i class="fa-solid fa-circle" style="font-size:0.5rem;"></i> 100% Free Complete</span>
           </div>
@@ -1681,12 +1846,12 @@ function renderHomeSsrHtml(req, routePath = '/') {
           <p class="hero-synopsis">${escapeHtml(heroStory.hookSummary || '')}</p>
           <div class="hero-meta-row">
             <span><i class="fa-regular fa-clock"></i> ${escapeHtml(heroStory.readTime || '9 min read')}</span>
-            <span><i class="fa-solid fa-book-open"></i> Full ${heroStory.totalChapters || 10} Chapters</span>
+            <span><i class="fa-solid fa-book-open"></i> ${chapMeta}</span>
             <span><i class="fa-solid fa-fire text-gold"></i> #1 Top Trending in US</span>
           </div>
           <div class="hero-actions-row">
             <a href="/story/${heroStory.slug}" class="btn-hero-primary" onclick="handleNavClick(event, '/story/${heroStory.slug}')">
-              <i class="fa-solid fa-play"></i> START CHAPTER 1 FREE
+              <i class="fa-solid fa-play"></i> ${isMulti ? 'START CHAPTER 1 FREE' : 'READ FULL STORY FREE'}
             </a>
             <button class="btn-hero-share" onclick="copyStoryShareLinkCustom('${heroStory.slug}')">
               <i class="fa-solid fa-share-nodes"></i> Share
@@ -1698,29 +1863,33 @@ function renderHomeSsrHtml(req, routePath = '/') {
         </div>
       </div>`;
 
+    const sharedCoverSet = getSharedCoverSet(seriesStarters);
+    const usedCovers = new Set();
+    if (heroStory && heroStory.coverImage) usedCovers.add(heroStory.coverImage);
+
     const familySagas = seriesStarters.filter(s => matchStoryKeyword(s, 'family') || matchStoryKeyword(s, 'secrets') || matchStoryKeyword(s, 'mother') || matchStoryKeyword(s, 'sister') || matchStoryKeyword(s, 'graduation'));
     const billionaireSagas = seriesStarters.filter(s => matchStoryKeyword(s, 'billionaire') || matchStoryKeyword(s, 'revenge') || matchStoryKeyword(s, 'prodigal') || matchStoryKeyword(s, 'eviction'));
     const inheritanceSagas = seriesStarters.filter(s => matchStoryKeyword(s, 'inheritance') || matchStoryKeyword(s, 'ledger') || matchStoryKeyword(s, 'deed') || matchStoryKeyword(s, 'kitchen') || matchStoryKeyword(s, 'trash'));
 
     html = html.replace(
       /(<section class="hero-spotlight" id="heroSpotlight">)[\s\S]*?(<\/section>)/,
-      `$1\n${heroHtml}\n        $2`
+      (_, open, close) => `${open}\n${heroHtml}\n        ${close}`
     );
     html = html.replace(
       /(<div class="netflix-track" id="rowTrending">)[\s\S]*?(<\/div>\s*<\/section>)/,
-      `$1\n${renderSsrNetflixCards(seriesStarters)}\n          $2`
+      (_, open, close) => `${open}\n${renderSsrNetflixCards(seriesStarters, sharedCoverSet, usedCovers)}\n          ${close}`
     );
     html = html.replace(
       /(<div class="netflix-track" id="rowFamily">)[\s\S]*?(<\/div>\s*<\/section>)/,
-      `$1\n${renderSsrNetflixCards(familySagas.length ? familySagas : seriesStarters)}\n          $2`
+      (_, open, close) => `${open}\n${renderSsrNetflixCards(familySagas.length ? familySagas : seriesStarters, sharedCoverSet, usedCovers)}\n          ${close}`
     );
     html = html.replace(
       /(<div class="netflix-track" id="rowBillionaire">)[\s\S]*?(<\/div>\s*<\/section>)/,
-      `$1\n${renderSsrNetflixCards(billionaireSagas.length ? billionaireSagas : seriesStarters.slice().reverse())}\n          $2`
+      (_, open, close) => `${open}\n${renderSsrNetflixCards(billionaireSagas.length ? billionaireSagas : seriesStarters.slice().reverse(), sharedCoverSet, usedCovers)}\n          ${close}`
     );
     html = html.replace(
       /(<div class="netflix-track" id="rowInheritance">)[\s\S]*?(<\/div>\s*<\/section>)/,
-      `$1\n${renderSsrNetflixCards(inheritanceSagas.length ? inheritanceSagas : seriesStarters)}\n          $2`
+      (_, open, close) => `${open}\n${renderSsrNetflixCards(inheritanceSagas.length ? inheritanceSagas : seriesStarters, sharedCoverSet, usedCovers)}\n          ${close}`
     );
   }
 
@@ -1775,6 +1944,32 @@ app.get('/story/:slug', (req, res) => {
   const safeTitle = story.title.replace(/"/g, '&quot;');
   const safeDesc = (story.hookSummary || story.seoDescription || '').replace(/"/g, '&quot;');
 
+  const articleJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'Article',
+    headline: story.title,
+    description: story.hookSummary || story.seoDescription || '',
+    image: [fullImg],
+    author: {
+      '@type': 'Person',
+      name: story.author || 'Elena Vance & Taleonix Editorial'
+    },
+    publisher: {
+      '@type': 'Organization',
+      name: 'Taleonix',
+      logo: {
+        '@type': 'ImageObject',
+        url: `${domain}/images/taleonix-logo.png`
+      }
+    },
+    datePublished: story.publicationDate || story.publishAt || new Date().toISOString(),
+    mainEntityOfPage: {
+      '@type': 'WebPage',
+      '@id': fullUrl
+    }
+  };
+  const articleJsonLdScript = `<script type="application/ld+json">${JSON.stringify(articleJsonLd).replace(/<\/script>/gi, '<\\/script>')}</script>`;
+
   const ogTags = `
   <!-- Taleonix Dynamic OpenGraph Meta & Discover Readiness -->
   <title>${safeTitle} | Taleonix</title>
@@ -1791,14 +1986,19 @@ app.get('/story/:slug', (req, res) => {
   <meta name="twitter:title" content="${safeTitle}">
   <meta name="twitter:description" content="${safeDesc}">
   <meta name="twitter:image" content="${fullImg}">
+  ${articleJsonLdScript}
   `;
 
-  html = html.replace('<!-- DYNAMIC_META_TAGS -->', ogTags);
+  html = html.replace('<!-- DYNAMIC_META_TAGS -->', () => ogTags);
+
+  // Switch active view on SSR so story page is NEVER buried under homepage
+  html = html.replace('id="page-home" class="pub-view active"', 'id="page-home" class="pub-view"');
+  html = html.replace('id="page-story-reader" class="pub-view"', 'id="page-story-reader" class="pub-view active"');
 
   const publishedStories = getPublishedStories(stories);
   html = html.replace(
     'placeholder="Search stories, plots, betrayals..."',
-    `placeholder="Search ${publishedStories.length}+ stories, plots, betrayals..."`
+    () => `placeholder="Search ${publishedStories.length}+ drama stories..."`
   );
 
   // SSR body content injection for Googlebot & Discover
@@ -1817,27 +2017,28 @@ app.get('/story/:slug', (req, res) => {
       </div>`
     : (story.paragraphs || []).map(p => {
         if (p.startsWith('[') && p.endsWith(']')) {
-          return `<div class="story-location-tag"><i class="fa-solid fa-location-dot"></i> ${p.slice(1, -1)}</div>`;
+          return `<div class="story-location-tag"><i class="fa-solid fa-location-dot"></i> ${escapeHtml(p.slice(1, -1))}</div>`;
         }
-        return `<p>${p}</p>`;
+        return `<p>${escapeHtml(p)}</p>`;
       }).join('\n')) + editorsNoteHtml;
 
-  html = html.replace('<h1 class="story-main-title" id="readerTitle">Story Title Loading...</h1>', `<h1 class="story-main-title" id="readerTitle">${safeTitle}</h1>`);
-  html = html.replace('<p class="story-lead-synopsis" id="readerSynopsis">Story synopsis loading...</p>', `<p class="story-lead-synopsis" id="readerSynopsis">${safeDesc}</p>`);
-  html = html.replace('<span class="badge-cat" id="readerCategory">Billionaire Drama</span>', `<span class="badge-cat" id="readerCategory">${story.category || 'Family Drama'}</span>`);
-  html = html.replace('<span class="byline-author" id="readerAuthor">Elena Vance</span>', `<span class="byline-author" id="readerAuthor">${story.author || 'Elena Vance & Taleonix Editorial'}</span>`);
-  html = html.replace('<!-- Paragraphs injected cleanly by JS -->', paragraphsHtml);
+  html = html.replace('<h1 class="story-main-title" id="readerTitle">Story Title Loading...</h1>', () => `<h1 class="story-main-title" id="readerTitle">${safeTitle}</h1>`);
+  html = html.replace('<p class="story-lead-synopsis" id="readerSynopsis">Story synopsis loading...</p>', () => `<p class="story-lead-synopsis" id="readerSynopsis">${safeDesc}</p>`);
+  html = html.replace('<span class="badge-cat" id="readerCategory">Billionaire Drama</span>', () => `<span class="badge-cat" id="readerCategory">${escapeHtml(story.category || 'Family Drama')}</span>`);
+  html = html.replace('<span class="byline-author" id="readerAuthor">Elena Vance</span>', () => `<span class="byline-author" id="readerAuthor">${escapeHtml(story.author || 'Elena Vance & Taleonix Editorial')}</span>`);
+  html = html.replace('<!-- Paragraphs injected cleanly by JS -->', () => paragraphsHtml);
 
-  // SSR Related Stories (3-5 internal links in raw HTML for SEO)
+  // SSR Related Stories (4 diverse internal links in raw HTML for SEO)
   const relatedStories = getRelatedStoriesForSeo(story, publishedStories, 4);
+  const sharedCoverSet = getSharedCoverSet(publishedStories);
+  const usedRelCovers = new Set(story.coverImage ? [story.coverImage] : []);
   const relatedStoriesHtml = relatedStories.map(r => {
     const rTitle = escapeHtml(r.title);
     const rCat = escapeHtml(r.category || 'Drama');
-    const rImg = r.coverImage || '/images/the-graduation-envelope-mother-in-green-cover.jpg';
     return `
       <a class="netflix-card" href="/story/${r.slug}" onclick="handleNavClick(event, '/story/${r.slug}')">
         <div class="card-poster-frame">
-          <img src="${rImg}" alt="${rTitle}" loading="lazy">
+          ${renderSsrPosterHtml(r, sharedCoverSet, usedRelCovers)}
         </div>
         <div class="card-content">
           <span class="card-saga-category">${rCat}</span>
@@ -1848,7 +2049,22 @@ app.get('/story/:slug', (req, res) => {
         </div>
       </a>`;
   }).join('\n');
-  html = html.replace('<div class="related-stories-grid" id="relatedStoriesGrid"></div>', `<div class="related-stories-grid" id="relatedStoriesGrid">${relatedStoriesHtml}</div>`);
+  html = html.replace('<div class="related-stories-grid" id="relatedStoriesGrid"></div>', () => `<div class="related-stories-grid" id="relatedStoriesGrid">${relatedStoriesHtml}</div>`);
+
+  // SSR Next Episode / Story Continuation Card
+  const nextStory = story.nextPartSlug ? publishedStories.find(s => s.slug === story.nextPartSlug) : null;
+  const nextPick = nextStory || relatedStories[0] || null;
+  if (nextStory) {
+    html = html.replace('⚡ UP NEXT • NEXT CHAPTER', () => `⚡ UP NEXT • CHAPTER ${nextStory.partNumber || ((story.partNumber || 1) + 1)}`);
+    html = html.replace('What happened after the confrontation was even more shocking...', () => escapeHtml(story.nextPartHook || nextStory.title));
+    html = html.replace('Continue the story right now in the next chapter without interruption.', () => escapeHtml(nextStory.hookSummary || 'Continue the story right now without interruption.'));
+    html = html.replace('<a href="#" id="btnReadPart2" class="btn-read-part2">⚡ READ NEXT CHAPTER (FREE) →</a>', () => `<a href="/story/${nextStory.slug}" id="btnReadPart2" class="btn-read-part2" onclick="handleNavClick(event, '/story/${nextStory.slug}')">🔥 CONTINUE TO NEXT CHAPTER →</a>`);
+  } else if (nextPick) {
+    html = html.replace('⚡ UP NEXT • NEXT CHAPTER', () => '✅ STORY COMPLETE • UP NEXT');
+    html = html.replace('What happened after the confrontation was even more shocking...', () => escapeHtml(nextPick.title));
+    html = html.replace('Continue the story right now in the next chapter without interruption.', () => escapeHtml(nextPick.hookSummary || 'Read another viral US drama story on Taleonix.'));
+    html = html.replace('<a href="#" id="btnReadPart2" class="btn-read-part2">⚡ READ NEXT CHAPTER (FREE) →</a>', () => `<a href="/story/${nextPick.slug}" id="btnReadPart2" class="btn-read-part2" onclick="handleNavClick(event, '/story/${nextPick.slug}')">⚡ READ NEXT DRAMA (FREE) →</a>`);
+  }
 
   // Adsterra Native Banner (Story Pages Only - immediately after story content)
   const adsterraNativeBannerHtml = `
@@ -2176,34 +2392,105 @@ Object.entries(legalPagesConfig).forEach(([routePath, cfg]) => {
   });
 });
 
-// Category Archive Routing with Strict 404 Validation (Prevents Google Soft 404 Penalty)
+// Web Stories Index Route (P5: avoids 404 on /web-stories/)
+app.get(['/web-stories', '/web-stories/'], (req, res) => {
+  const settings = db.getSettings();
+  const domain = settings.domainUrl || `http://${req.headers.host}`;
+  const dbWebStories = db.getWebStories ? db.getWebStories() : {};
+  const slugs = new Set(Object.keys(dbWebStories));
+  const wsDir = path.join(__dirname, '..', 'web-stories');
+  if (fs.existsSync(wsDir)) {
+    fs.readdirSync(wsDir).forEach(f => {
+      if (f.endsWith('.html')) slugs.add(f.replace('.html', ''));
+    });
+  }
+  const linksHtml = [...slugs].map(slug => {
+    const label = escapeHtml(slug.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase()));
+    return `<li style="margin:12px 0;"><a href="/web-stories/${slug}" style="color:#E5A93C;font-size:1.1rem;text-decoration:none;">${label} →</a></li>`;
+  }).join('\n');
+
+  res.send(`<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Visual Web Stories | Taleonix</title><link rel="canonical" href="${domain}/web-stories/"><meta name="robots" content="index, follow"></head><body style="background:#07090f;color:#f8fafc;font-family:system-ui,sans-serif;max-width:820px;margin:40px auto;padding:0 20px;"><a href="/" style="color:#94a3b8;text-decoration:none;">← Back to Taleonix</a><h1 style="margin:20px 0 10px;">Taleonix Visual Web Stories</h1><p style="color:#94a3b8;">Tap-through visual drama recaps and cliffhangers.</p><ul style="list-style:none;padding:0;margin-top:24px;">${linksHtml}</ul></body></html>`);
+});
+
+// Category Archive Routing with Server-Side Rendering + Strict 404 Validation
 app.get('/category/:cat', (req, res) => {
   const catParam = (req.params.cat || '').toLowerCase().trim();
   const stories = db.getStories();
-  
+  const publishedStories = getPublishedStories(stories);
+
+  const categoryMeta = {
+    'family': { title: 'Family Secrets & Drama Stories', desc: 'Binge gripping US family secrets, driveway confrontations, and emotional household dramas on Taleonix.' },
+    'family-secrets': { title: 'Family Secrets Stories', desc: 'Read full chapters of hidden family secrets and shocking household revelations.' },
+    'family-feud': { title: 'Family Feud Drama Stories', desc: 'Intense family feuds, holiday blowups, and long-buried truths.' },
+    'billionaire': { title: 'Billionaire Revenge & Hidden Identity Stories', desc: 'Undercover founders and dismissed heirs returning with unforgettable payback.' },
+    'inheritance': { title: 'Inheritance, Wills & Property Deed Dramas', desc: 'Handwritten ledgers, contested wills, and estate battles that flipped fortunes.' },
+    'money-inheritance': { title: 'Money & Inheritance Drama Stories', desc: 'High-stakes inheritance battles, secret accounts, and estate showdowns.' },
+    'revenge': { title: 'Cold Revenge & Payback Stories', desc: 'Sharp, satisfying courtroom and family payback stories.' },
+    'marriage-betrayal': { title: 'Marriage & Betrayal Stories', desc: 'Emotional marriage betrayals, double lives, and calm confrontations.' },
+    'custody-battles-motherhood': { title: 'Custody Battles & Motherhood Dramas', desc: 'Fierce mothers defending their children with undeniable receipts.' },
+    'courtroom-justice': { title: 'Courtroom & Justice Stories', desc: 'Notarized deeds, custody hearings, and undeniable evidence in court.' },
+    'wedding-betrayals': { title: 'Wedding Betrayals & Altar Shockers', desc: 'Rehearsals, seating charts, and wedding-day truths exposed.' },
+    'shocking-secrets': { title: 'Shocking Secrets Stories', desc: 'Hidden envelopes, midnight messages, and secrets revealed.' },
+    'redemption-family': { title: 'Redemption & Family Stories', desc: 'Hard-won boundaries, forgiveness, and emotional family healing.' },
+    'sibling-rivalry': { title: 'Sibling Rivalry Drama Stories', desc: 'Favoritism, stolen legacies, and siblings finally speaking up.' }
+  };
+
   const knownCategories = new Set([
-    'family', 'billionaire', 'inheritance', 'revenge', 'in-laws', 'in-law',
-    'secret-child', 'motherhood', 'cheating-betrayal', 'custody-battle', 'courtroom',
-    'redemption', 'trending', 'money', 'secrets', 'deception', 'betrayal'
+    ...Object.keys(categoryMeta),
+    'in-laws', 'in-law', 'secret-child', 'motherhood', 'cheating-betrayal',
+    'custody-battle', 'courtroom', 'redemption', 'trending', 'money', 'secrets', 'deception', 'betrayal'
   ]);
-  
-  stories.forEach(s => {
+
+  publishedStories.forEach(s => {
     if (s.category) {
       const slug = s.category.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
       knownCategories.add(slug);
     }
   });
 
-  const isKnown = knownCategories.has(catParam) || stories.some(s => {
-    const catLower = (s.category || '').toLowerCase();
-    return catLower.includes(catParam.replace(/-/g, ' ')) || catLower.includes(catParam);
+  const catWords = catParam.replace(/-/g, ' ');
+  const matchedStories = publishedStories.filter(s => {
+    const catSlug = (s.category || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    return catSlug === catParam || matchStoryKeyword(s, catWords) || matchStoryKeyword(s, catParam);
   });
 
-  if (!isKnown) {
+  if (!knownCategories.has(catParam) && matchedStories.length === 0) {
     return res.status(404).send(get404Html());
   }
 
-  return res.sendFile(path.join(__dirname, '..', 'public', 'index.html'));
+  const indexPath = path.join(__dirname, '..', 'public', 'index.html');
+  let html = fs.readFileSync(indexPath, 'utf8');
+  const settings = db.getSettings();
+  const domain = settings.domainUrl || `http://${req.headers.host}`;
+  const meta = categoryMeta[catParam] || {
+    title: `${catWords.replace(/\b\w/g, c => c.toUpperCase())} Drama Stories`,
+    desc: `Read free serialized US ${catWords} drama stories and full chapters on Taleonix.`
+  };
+
+  const tags = `
+  <title>${escapeHtml(meta.title)} | Taleonix</title>
+  <meta name="description" content="${escapeHtml(meta.desc)}">
+  <link rel="canonical" href="${domain}/category/${catParam}">
+  <meta name="robots" content="index, follow, max-image-preview:large">
+  `;
+  html = html.replace('<!-- DYNAMIC_META_TAGS -->', () => tags);
+  html = html.replace('placeholder="Search stories, plots, betrayals..."', () => `placeholder="Search ${publishedStories.length}+ drama stories..."`);
+
+  // Activate #page-category and deactivate #page-home
+  html = html.replace('id="page-home" class="pub-view active"', 'id="page-home" class="pub-view"');
+  html = html.replace('id="page-category" class="pub-view"', 'id="page-category" class="pub-view active"');
+
+  html = html.replace('<span class="badge-cat" id="archiveCatBadge">Category</span>', () => `<span class="badge-cat" id="archiveCatBadge">${escapeHtml(catWords.toUpperCase())}</span>`);
+  html = html.replace('<h1 class="archive-title" id="archiveTitle">Trending Stories</h1>', () => `<h1 class="archive-title" id="archiveTitle">${escapeHtml(meta.title)}</h1>`);
+  html = html.replace('<p class="archive-desc" id="archiveDesc">Browse all serialized drama episodes in this collection.</p>', () => `<p class="archive-desc" id="archiveDesc">${escapeHtml(meta.desc)}</p>`);
+
+  const listToRender = matchedStories.length > 0 ? matchedStories : publishedStories.slice(0, 20);
+  const sharedCoverSet = getSharedCoverSet(publishedStories);
+  const usedCovers = new Set();
+  const cardsHtml = renderSsrNetflixCards(listToRender, sharedCoverSet, usedCovers);
+  html = html.replace('<div class="story-card-grid" id="archiveGrid"></div>', () => `<div class="story-card-grid" id="archiveGrid">${cardsHtml}</div>`);
+
+  return res.send(html);
 });
 
 // Fallback: Valid frontend paths get index.html, all unknown paths get true HTTP 404

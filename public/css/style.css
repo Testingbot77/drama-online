@@ -838,12 +838,12 @@ body.theme-light .nav-item:hover, body.theme-light .nav-item.active {
 
 .card-title {
   font-family: var(--font-heading);
-  font-size: 1.05rem;
+  font-size: 1.02rem;
   font-weight: 700;
-  line-height: 1.3;
+  line-height: 1.32;
   color: var(--text-primary);
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
@@ -1370,6 +1370,24 @@ body.theme-light .nav-item:hover, body.theme-light .nav-item.active {
   margin-top: 50px;
   padding-top: 36px;
   border-top: 1px solid var(--border-color);
+}
+
+.related-stories-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 20px;
+}
+
+.related-stories-grid .netflix-card {
+  flex: none;
+  width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .related-stories-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .related-section-title {
@@ -1933,9 +1951,10 @@ body.theme-light .adsense-clean-slot {
 /* ================= FLOATING PUSH NOTIFICATION PILL ================= */
 .floating-push-pill {
   position: fixed;
-  bottom: 24px;
-  left: 24px;
-  z-index: 9999;
+  bottom: 20px;
+  right: 20px;
+  left: auto;
+  z-index: 9998;
   background: linear-gradient(135deg, #1e293b, #0f172a);
   border: 1.5px solid var(--accent-gold);
   color: #fff;
@@ -1984,10 +2003,7 @@ body.theme-light .adsense-clean-slot {
 
 @media (max-width: 600px) {
   .floating-push-pill {
-    bottom: 16px;
-    left: 16px;
-    padding: 8px 14px;
-    font-size: 0.82rem;
+    display: none;
   }
 }
 
@@ -2245,6 +2261,8 @@ body.theme-light .adsense-clean-slot {
   font-size: 0.96rem !important;
   line-height: 1.65 !important;
   color: rgba(255, 255, 255, 0.85) !important;
+}
+
 /* ================= READER COMMENTS & COMMUNITY DEBATE ================= */
 .reader-comments-section {
   background: var(--bg-surface-elevated);
@@ -2620,6 +2638,72 @@ body.theme-light .adsense-clean-slot {
   margin: 0 auto;
   box-sizing: border-box;
   overflow: hidden;
+}
+
+/* ================= P0 & P1 FIXES: STICKY SCROLL, COVER CONSTRAINTS, TITLE-CARD FALLBACK ================= */
+section, .netflix-row-section, .story-header, .reader-comments-section, .related-stories-section, h2, h3 {
+  scroll-margin-top: 90px;
+}
+
+.nav-search-container {
+  min-width: 280px;
+}
+
+.story-cover-frame {
+  max-height: 460px;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+}
+
+.story-cover-img {
+  width: 100%;
+  max-height: 460px;
+  object-fit: cover;
+  display: block;
+}
+
+.title-card-poster {
+  width: 100%;
+  height: 100%;
+  padding: 18px 16px 14px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  box-sizing: border-box;
+  position: relative;
+}
+
+.title-card-poster::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at top right, rgba(229, 169, 60, 0.14), transparent 60%);
+  pointer-events: none;
+}
+
+.title-card-cat {
+  font-family: var(--font-heading);
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--accent-gold);
+  margin-bottom: 6px;
+  z-index: 1;
+}
+
+.title-card-headline {
+  font-family: var(--font-heading);
+  font-size: 0.96rem;
+  font-weight: 800;
+  line-height: 1.25;
+  color: #fff;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.65);
+  z-index: 1;
 }
 
 

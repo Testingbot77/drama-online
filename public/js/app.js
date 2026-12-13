@@ -98,13 +98,66 @@ async function loadPublicStories() {
       allPubStories = data.stories;
       const searchInput = document.getElementById('siteSearchInput');
       if (searchInput && allPubStories.length > 0) {
-        searchInput.placeholder = `Search ${allPubStories.length}+ stories, plots, betrayals...`;
+        searchInput.placeholder = `Search ${allPubStories.length}+ drama stories...`;
       }
       handleClientRouting();
     }
   } catch (err) {
     console.error('Error loading stories:', err);
   }
+}
+
+const TITLE_CARD_GRADIENTS = [
+  'linear-gradient(135deg, #1e1b4b 0%, #312e81 55%, #0f172a 100%)',
+  'linear-gradient(135deg, #4c0519 0%, #881337 55%, #111827 100%)',
+  'linear-gradient(135deg, #064e3b 0%, #065f46 55%, #0f172a 100%)',
+  'linear-gradient(135deg, #451a03 0%, #78350f 55%, #0f172a 100%)',
+  'linear-gradient(135deg, #3b0764 0%, #581c87 55%, #090d16 100%)',
+  'linear-gradient(135deg, #0c4a6e 0%, #075985 55%, #0f172a 100%)',
+  'linear-gradient(135deg, #3f1d38 0%, #6b21a8 55%, #111827 100%)',
+  'linear-gradient(135deg, #1f2937 0%, #374151 55%, #030712 100%)',
+  'linear-gradient(135deg, #7f1d1d 0%, #991b1b 55%, #0f172a 100%)',
+  'linear-gradient(135deg, #134e4a 0%, #115e59 55%, #0f172a 100%)'
+];
+
+function hashSlugForCard(slug) {
+  let h = 0;
+  const s = String(slug || '');
+  for (let i = 0; i < s.length; i++) {
+    h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h);
+}
+
+function getSharedCoverSet(stories) {
+  const counts = {};
+  (stories || []).forEach(s => {
+    if (s.coverImage) counts[s.coverImage] = (counts[s.coverImage] || 0) + 1;
+  });
+  const shared = new Set([
+    '/images/the-graduation-envelope-mother-in-green-cover.jpg',
+    '/images/story1_cover.svg',
+    '/images/grad_frame_01.jpg'
+  ]);
+  Object.entries(counts).forEach(([img, c]) => {
+    if (c >= 2) shared.add(img);
+  });
+  return shared;
+}
+
+function renderCardPosterHtml(story, sharedCoverSet, usedCovers) {
+  const coverSrc = story.coverImage || '/images/grad_frame_01.jpg';
+  const useTitleCard = !story.coverImage || (sharedCoverSet.has(coverSrc) && usedCovers.has(coverSrc));
+  if (!useTitleCard) {
+    usedCovers.add(coverSrc);
+    return `<img src="${coverSrc}" alt="${escapePublicHtml(story.title)}" loading="lazy" onerror="this.src='/images/the-graduation-envelope-mother-in-green-cover.jpg'">`;
+  }
+  const grad = TITLE_CARD_GRADIENTS[hashSlugForCard(story.slug) % TITLE_CARD_GRADIENTS.length];
+  return `
+    <div class="title-card-poster" style="background:${grad};">
+      <span class="title-card-cat">${escapePublicHtml(story.category || 'US Drama')}</span>
+      <div class="title-card-headline">${escapePublicHtml(story.title)}</div>
+    </div>`;
 }
 
 // ================= NETFLIX-STYLE HOMEPAGE =================
@@ -120,7 +173,8 @@ function renderHomePage(stories) {
     if (!seenSeries.has(sid)) {
       seenSeries.add(sid);
       const chCount = stories.filter(st => (st.seriesId || st.slug.replace(/-chapter-\d+|-part-\d+/g, '')) === sid).length;
-      seriesStarters.push({ ...s, totalChapters: Math.max(chCount, s.totalChapters || 6) });
+      const realTotal = chCount > 1 ? chCount : (s.nextPartSlug ? (s.totalChapters || 2) : 1);
+      seriesStarters.push({ ...s, totalChapters: realTotal });
     }
   });
 
@@ -132,25 +186,28 @@ function renderHomePage(stories) {
   const heroContainer = document.getElementById('heroSpotlight');
   if (heroContainer) {
     const heroImg = heroStory.coverImage || `/images/grad_envelope_confrontation_1788366860533.jpg`;
+    const isMulti = (heroStory.totalChapters || 1) > 1;
+    const sagaPill = isMulti ? `${heroStory.totalChapters}-PART MEGA SAGA` : 'COMPLETE DRAMA EPISODE';
+    const chapMeta = isMulti ? `Full ${heroStory.totalChapters} Chapters` : 'Full Standalone Story';
     heroContainer.innerHTML = `
-      <img src="${heroImg}" alt="${heroStory.title}" class="hero-backdrop">
+      <img src="${heroImg}" alt="${escapePublicHtml(heroStory.title)}" class="hero-backdrop">
       <div class="hero-inner">
         <div class="hero-text-content">
           <div class="hero-pill-row">
-            <span class="badge-gold"><i class="fa-solid fa-crown"></i> ${heroStory.totalChapters || 10}-PART MEGA SAGA</span>
-            <span class="badge-cat">${heroStory.category || 'Family Secrets'}</span>
+            <span class="badge-gold"><i class="fa-solid fa-crown"></i> ${sagaPill}</span>
+            <span class="badge-cat">${escapePublicHtml(heroStory.category || 'Family Secrets')}</span>
             <span class="badge-cat" style="color:#4ade80;"><i class="fa-solid fa-circle" style="font-size:0.5rem;"></i> 100% Free Complete</span>
           </div>
-          <h1 class="hero-title">${heroStory.title}</h1>
-          <p class="hero-synopsis">${heroStory.hookSummary || ''}</p>
+          <h1 class="hero-title">${escapePublicHtml(heroStory.title)}</h1>
+          <p class="hero-synopsis">${escapePublicHtml(heroStory.hookSummary || '')}</p>
           <div class="hero-meta-row">
-            <span><i class="fa-regular fa-clock"></i> ${heroStory.readTime || '9 min read'}</span>
-            <span><i class="fa-solid fa-book-open"></i> Full ${heroStory.totalChapters || 10} Chapters</span>
+            <span><i class="fa-regular fa-clock"></i> ${escapePublicHtml(heroStory.readTime || '9 min read')}</span>
+            <span><i class="fa-solid fa-book-open"></i> ${chapMeta}</span>
             <span><i class="fa-solid fa-fire text-gold"></i> #1 Top Trending in US</span>
           </div>
           <div class="hero-actions-row">
             <a href="/story/${heroStory.slug}" class="btn-hero-primary" onclick="handleNavClick(event, '/story/${heroStory.slug}')">
-              <i class="fa-solid fa-play"></i> START CHAPTER 1 FREE
+              <i class="fa-solid fa-play"></i> ${isMulti ? 'START CHAPTER 1 FREE' : 'READ FULL STORY FREE'}
             </a>
             <button class="btn-hero-share" onclick="copyStoryShareLinkCustom('${heroStory.slug}')">
               <i class="fa-solid fa-share-nodes"></i> Share
@@ -158,50 +215,55 @@ function renderHomePage(stories) {
           </div>
         </div>
         <div class="hero-poster-wrap">
-          <img src="${heroImg}" alt="${heroStory.title}" loading="lazy">
+          <img src="${heroImg}" alt="${escapePublicHtml(heroStory.title)}" loading="lazy">
         </div>
       </div>
     `;
   }
 
   // 3. Populate Netflix-Style Horizontal Tracks
-  renderNetflixTrack('rowTrending', seriesStarters);
+  const sharedCoverSet = getSharedCoverSet(seriesStarters);
+  const usedCovers = new Set();
+  if (heroStory && heroStory.coverImage) usedCovers.add(heroStory.coverImage);
+
+  renderNetflixTrack('rowTrending', seriesStarters, sharedCoverSet, usedCovers);
 
   const familySagas = seriesStarters.filter(s => matchCat(s, 'family') || matchCat(s, 'secrets') || matchCat(s, 'mother') || matchCat(s, 'sister') || matchCat(s, 'graduation'));
-  renderNetflixTrack('rowFamily', familySagas.length ? familySagas : seriesStarters);
+  renderNetflixTrack('rowFamily', familySagas.length ? familySagas : seriesStarters, sharedCoverSet, usedCovers);
 
   const billionaireSagas = seriesStarters.filter(s => matchCat(s, 'billionaire') || matchCat(s, 'revenge') || matchCat(s, 'prodigal') || matchCat(s, 'eviction'));
-  renderNetflixTrack('rowBillionaire', billionaireSagas.length ? billionaireSagas : seriesStarters.slice().reverse());
+  renderNetflixTrack('rowBillionaire', billionaireSagas.length ? billionaireSagas : seriesStarters.slice().reverse(), sharedCoverSet, usedCovers);
 
   const inheritanceSagas = seriesStarters.filter(s => matchCat(s, 'inheritance') || matchCat(s, 'ledger') || matchCat(s, 'deed') || matchCat(s, 'kitchen') || matchCat(s, 'trash'));
-  renderNetflixTrack('rowInheritance', inheritanceSagas.length ? inheritanceSagas : seriesStarters);
+  renderNetflixTrack('rowInheritance', inheritanceSagas.length ? inheritanceSagas : seriesStarters, sharedCoverSet, usedCovers);
 }
 
-function renderNetflixTrack(trackId, sagasList) {
+function renderNetflixTrack(trackId, sagasList, sharedCoverSet, usedCovers) {
   const track = document.getElementById(trackId);
   if (!track) return;
   track.innerHTML = '';
+  const shared = sharedCoverSet || new Set();
+  const used = usedCovers || new Set();
 
-  sagasList.forEach((s, idx) => {
+  sagasList.forEach((s) => {
     const card = document.createElement('a');
     card.className = 'netflix-card';
     card.href = `/story/${s.slug}`;
     card.onclick = (e) => handleNavClick(e, `/story/${s.slug}`);
 
-    const coverSrc = s.coverImage || `/images/grad_frame_01.jpg`;
-    const chapterBadge = s.totalChapters ? `${s.totalChapters} CHAPTERS` : (s.partNumber ? `CHAPTER ${s.partNumber}` : 'FULL STORY');
+    const chapterBadge = (s.totalChapters && s.totalChapters > 1) ? `${s.totalChapters} CHAPTERS` : 'FULL STORY';
 
     card.innerHTML = `
       <div class="card-poster-frame">
-        <img src="${coverSrc}" alt="${s.title}" loading="lazy" onerror="this.src='/images/the-graduation-envelope-mother-in-green-cover.jpg'">
+        ${renderCardPosterHtml(s, shared, used)}
         <span class="card-badge-top"><i class="fa-solid fa-crown text-gold"></i> ${chapterBadge}</span>
       </div>
       <div class="card-content">
-        <span class="card-saga-category">${s.category || 'Family Drama'}</span>
-        <h3 class="card-title">${s.title}</h3>
-        <p class="card-hook">${s.hookSummary || ''}</p>
+        <span class="card-saga-category">${escapePublicHtml(s.category || 'Family Drama')}</span>
+        <h3 class="card-title">${escapePublicHtml(s.title)}</h3>
+        <p class="card-hook">${escapePublicHtml(s.hookSummary || '')}</p>
         <div class="card-footer-meta">
-          <span><i class="fa-regular fa-clock"></i> ${s.readTime || '8 min read'}</span>
+          <span><i class="fa-regular fa-clock"></i> ${escapePublicHtml(s.readTime || '8 min read')}</span>
           <span class="card-cta-btn">Read Free →</span>
         </div>
       </div>
@@ -470,23 +532,26 @@ async function showStoryReader(slug) {
       btnReadPart2.onclick = (e) => handleNavClick(e, '/trending');
     } else {
       part2Box.style.display = 'block';
+      const nextPick = (data.relatedStories && data.relatedStories[0]) ? data.relatedStories[0] : null;
       if (partBadge) {
-        partBadge.innerHTML = '<i class="fa-solid fa-book-open"></i> NEXT EPISODE COMING SOON';
+        partBadge.innerHTML = '<i class="fa-solid fa-circle-check"></i> STORY COMPLETE • UP NEXT';
       }
-      nextPartHook.innerText = '⚡ Next chapter is currently in editorial production.';
+      nextPartHook.innerText = nextPick ? nextPick.title : 'Ready for another gripping US family drama?';
       if (partDesc) {
-        partDesc.innerText = 'Explore our top trending serialized stories while the next chapter is prepared.';
+        partDesc.innerText = nextPick
+          ? (nextPick.hookSummary || 'Continue reading another top-rated story on Taleonix.')
+          : 'Explore our top trending serialized stories right now.';
       }
-      btnReadPart2.innerHTML = 'EXPLORE MORE STORIES →';
-      btnReadPart2.href = '/trending';
-      btnReadPart2.onclick = (e) => handleNavClick(e, '/trending');
+      btnReadPart2.innerHTML = nextPick ? '⚡ READ NEXT DRAMA (FREE) →' : 'EXPLORE TRENDING STORIES →';
+      btnReadPart2.href = nextPick ? `/story/${nextPick.slug}` : '/trending';
+      btnReadPart2.onclick = (e) => handleNavClick(e, nextPick ? `/story/${nextPick.slug}` : '/trending');
     }
 
     // Related Stories
     const relatedContainer = document.getElementById('relatedStoriesGrid');
     if (relatedContainer) {
       relatedContainer.innerHTML = '';
-      const related = data.relatedStories || [];
+      const related = (data.relatedStories || []).slice(0, 4);
       related.forEach(r => {
         const item = document.createElement('a');
         item.className = 'netflix-card';
@@ -494,11 +559,11 @@ async function showStoryReader(slug) {
         item.onclick = (e) => handleNavClick(e, `/story/${r.slug}`);
         item.innerHTML = `
           <div class="card-poster-frame">
-            <img src="${r.coverImage || `/images/the-graduation-envelope-mother-in-green-cover.jpg`}" alt="${r.title}" loading="lazy">
+            <img src="${r.coverImage || '/images/the-graduation-envelope-mother-in-green-cover.jpg'}" alt="${escapePublicHtml(r.title)}" loading="lazy">
           </div>
           <div class="card-content">
-            <span class="card-saga-category">${r.category || 'Drama'}</span>
-            <h4 class="card-title">${r.title}</h4>
+            <span class="card-saga-category">${escapePublicHtml(r.category || 'Drama')}</span>
+            <h4 class="card-title">${escapePublicHtml(r.title)}</h4>
             <div class="card-footer-meta">
               <span>Read Free →</span>
             </div>
