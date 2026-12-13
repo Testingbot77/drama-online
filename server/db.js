@@ -6065,6 +6065,7 @@ const INITIAL_TRACKING_LINKS = [
   }
 ];
 
+let memoryComments = null;
 const COMMENTS_FILE = path.join(DATA_DIR, 'comments.json');
 
 const INITIAL_COMMENTS = [
