@@ -447,7 +447,8 @@ app.get('/api/stories/:slug', (req, res) => {
 
 // 2b. Story Comments Endpoints (Genuine Reader Community Engagement)
 app.get('/api/stories/:slug/comments', (req, res) => {
-  const allComments = db.getComments();
+  const raw = db.getComments ? db.getComments() : [];
+  const allComments = Array.isArray(raw) ? raw : [];
   const storyComments = allComments.filter(c => c.storySlug === req.params.slug);
   res.json({ success: true, comments: storyComments });
 });
@@ -458,7 +459,8 @@ app.post('/api/stories/:slug/comments', (req, res) => {
     return res.status(400).json({ success: false, error: 'Comment text is required' });
   }
 
-  const allComments = db.getComments();
+  const raw = db.getComments ? db.getComments() : [];
+  const allComments = Array.isArray(raw) ? raw : [];
   const newComment = {
     id: 'cmt-' + Date.now(),
     storySlug: req.params.slug,

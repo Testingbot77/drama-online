@@ -2706,6 +2706,27 @@ section, .netflix-row-section, .story-header, .reader-comments-section, .related
   z-index: 1;
 }
 
+@media (max-width: 640px) {
+  .reader-email-form {
+    flex-direction: column;
+    width: 100%;
+  }
+  .reader-email-form input,
+  .btn-sub-email {
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .resume-reading-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .btn-resume {
+    justify-content: center;
+    text-align: center;
+  }
+}
+
 
 
 
