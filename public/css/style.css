@@ -2661,22 +2661,56 @@ section, .netflix-row-section, .story-header, .reader-comments-section, .related
 }
 
 .story-cover-frame {
-  max-height: 300px;
+  max-height: 220px;
   overflow: hidden;
   border-radius: var(--radius-md);
+  margin-bottom: 18px;
 }
 
 .story-cover-img {
   width: 100%;
-  max-height: 300px;
+  max-height: 220px;
   object-fit: cover;
   display: block;
+}
+
+.reading-toolbar {
+  padding: 8px 14px;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.story-header {
+  margin-bottom: 14px;
+}
+
+.story-main-title {
+  margin-bottom: 10px;
+}
+
+.story-lead-synopsis {
+  margin-bottom: 12px;
 }
 
 @media (max-width: 640px) {
   .story-cover-frame,
   .story-cover-img {
-    max-height: 200px;
+    max-height: 150px;
+    margin-bottom: 14px;
+  }
+  .reading-toolbar {
+    padding: 6px 10px;
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+  .story-main-title {
+    font-size: 1.45rem !important;
+    line-height: 1.2 !important;
+  }
+  .story-lead-synopsis {
+    font-size: 0.92rem !important;
+    line-height: 1.4 !important;
+    margin-bottom: 10px;
   }
 }
 
