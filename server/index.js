@@ -1734,10 +1734,11 @@ function renderSsrPosterHtml(story, sharedCoverSet, usedCovers) {
     return `<img src="${coverSrc}" alt="${escapeHtml(story.title)}" loading="lazy">`;
   }
   const grad = SSR_TITLE_CARD_GRADIENTS[hashSlugForCard(story.slug) % SSR_TITLE_CARD_GRADIENTS.length];
+  const teaser = story.hookSummary || story.seoDescription || 'Read this gripping US family drama free on Taleonix.';
   return `
     <div class="title-card-poster" style="background:${grad};">
       <span class="title-card-cat">${escapeHtml(story.category || 'US Drama')}</span>
-      <div class="title-card-headline">${escapeHtml(story.title)}</div>
+      <div class="title-card-excerpt">${escapeHtml(teaser)}</div>
     </div>`;
 }
 
@@ -2108,7 +2109,7 @@ const PRIVACY_POLICY_HTML = (domain) => `
 
     <h2>3. Advertising</h2>
     <p>We use third-party advertising partners, including <strong>Google AdSense (Publisher ID: pub-3806896432302528)</strong>. Google uses cookies (including the DoubleClick cookie) to serve ads based on your prior visits to this and other sites. You may opt out of personalized advertising by visiting Google's Ads Settings (<a href="https://www.google.com/settings/ads" target="_blank" rel="noopener">https://www.google.com/settings/ads</a>). Our advertising partners may also use web beacons to collect non-personally-identifiable information.</p>
-    <p>We also use Adsterra (<a href="https://adsterra.com" target="_blank" rel="noopener">https://adsterra.com</a>) as an advertising partner. Adsterra may use cookies and similar technologies to serve ads and measure their performance.</p>
+    <p>We also use Adsterra (<a href="https://adsterra.com" target="_blank" rel="noopener">https://adsterra.com</a>) and Monetag (<a href="https://monetag.com" target="_blank" rel="noopener">https://monetag.com</a>) as advertising and push-notification partners. These partners may use cookies, service workers, and similar technologies to serve ads, deliver push alerts, and measure performance.</p>
 
     <h2>4. Third-Party Services</h2>
     <ul>

@@ -838,14 +838,10 @@ body.theme-light .nav-item:hover, body.theme-light .nav-item.active {
 
 .card-title {
   font-family: var(--font-heading);
-  font-size: 1.02rem;
+  font-size: 0.96rem;
   font-weight: 700;
-  line-height: 1.32;
+  line-height: 1.35;
   color: var(--text-primary);
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 .card-hook {
@@ -1120,10 +1116,10 @@ body.theme-light .nav-item:hover, body.theme-light .nav-item.active {
 /* COVER PHOTO */
 .story-cover-frame {
   width: 100%;
-  aspect-ratio: 16 / 9;
+  max-height: 300px;
   border-radius: var(--radius-md);
   overflow: hidden;
-  margin-bottom: 36px;
+  margin-bottom: 24px;
   box-shadow: 0 16px 36px rgba(0, 0, 0, 0.35);
   border: 1px solid var(--border-color);
 }
@@ -1131,7 +1127,9 @@ body.theme-light .nav-item:hover, body.theme-light .nav-item.active {
 .story-cover-img {
   width: 100%;
   height: 100%;
+  max-height: 300px;
   object-fit: cover;
+  display: block;
 }
 
 /* ================= STORY BODY PROSE (KINDLE READABILITY) ================= */
@@ -1374,8 +1372,8 @@ body.theme-light .nav-item:hover, body.theme-light .nav-item.active {
 
 .related-stories-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 20px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
 }
 
 .related-stories-grid .netflix-card {
@@ -1384,7 +1382,22 @@ body.theme-light .nav-item:hover, body.theme-light .nav-item.active {
   min-width: 0;
 }
 
-@media (max-width: 640px) {
+.related-stories-grid .card-content {
+  padding: 12px;
+}
+
+.related-stories-grid .card-title {
+  font-size: 0.88rem;
+  line-height: 1.3;
+}
+
+@media (max-width: 960px) {
+  .related-stories-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 540px) {
   .related-stories-grid {
     grid-template-columns: 1fr;
   }
@@ -1951,25 +1964,25 @@ body.theme-light .adsense-clean-slot {
 /* ================= FLOATING PUSH NOTIFICATION PILL ================= */
 .floating-push-pill {
   position: fixed;
-  bottom: 20px;
-  right: 20px;
+  bottom: 14px;
+  right: 14px;
   left: auto;
-  z-index: 9998;
-  background: linear-gradient(135deg, #1e293b, #0f172a);
-  border: 1.5px solid var(--accent-gold);
+  z-index: 9990;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(229, 169, 60, 0.65);
   color: #fff;
-  padding: 10px 18px;
+  padding: 6px 12px;
   border-radius: 999px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 15px rgba(229, 169, 60, 0.3);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 7px;
   font-family: var(--font-heading);
   font-weight: 700;
-  font-size: 0.92rem;
+  font-size: 0.76rem;
   cursor: pointer;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-  animation: bouncePill 4s infinite ease-in-out;
+  transition: all 0.2s ease;
+  opacity: 0.9;
 }
 
 .floating-push-pill:hover {
@@ -2001,7 +2014,7 @@ body.theme-light .adsense-clean-slot {
   50% { transform: translateY(-4px); }
 }
 
-@media (max-width: 600px) {
+@media (max-width: 768px) {
   .floating-push-pill {
     display: none;
   }
@@ -2628,7 +2641,6 @@ body.theme-light .adsense-clean-slot {
   margin: 28px 0;
   text-align: center;
   clear: both;
-  overflow: hidden;
   box-sizing: border-box;
 }
 
@@ -2637,7 +2649,6 @@ body.theme-light .adsense-clean-slot {
   max-width: 100%;
   margin: 0 auto;
   box-sizing: border-box;
-  overflow: hidden;
 }
 
 /* ================= P0 & P1 FIXES: STICKY SCROLL, COVER CONSTRAINTS, TITLE-CARD FALLBACK ================= */
@@ -2650,16 +2661,23 @@ section, .netflix-row-section, .story-header, .reader-comments-section, .related
 }
 
 .story-cover-frame {
-  max-height: 460px;
+  max-height: 300px;
   overflow: hidden;
   border-radius: var(--radius-md);
 }
 
 .story-cover-img {
   width: 100%;
-  max-height: 460px;
+  max-height: 300px;
   object-fit: cover;
   display: block;
+}
+
+@media (max-width: 640px) {
+  .story-cover-frame,
+  .story-cover-img {
+    max-height: 200px;
+  }
 }
 
 .title-card-poster {
@@ -2692,17 +2710,17 @@ section, .netflix-row-section, .story-header, .reader-comments-section, .related
   z-index: 1;
 }
 
-.title-card-headline {
-  font-family: var(--font-heading);
-  font-size: 0.96rem;
-  font-weight: 800;
-  line-height: 1.25;
-  color: #fff;
+.title-card-excerpt {
+  font-family: var(--font-serif);
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.9);
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.65);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.65);
   z-index: 1;
 }
 
